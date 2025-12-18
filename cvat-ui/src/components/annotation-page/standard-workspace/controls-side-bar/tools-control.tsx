@@ -50,8 +50,23 @@ import ApproximationAccuracy, {
     thresholdFromAccuracy,
 } from 'components/annotation-page/standard-workspace/controls-side-bar/approximation-accuracy';
 import { switchToolsBlockerState } from 'actions/settings-actions';
+import GlobalHotKeys, { KeyMap } from 'utils/mousetrap-react';
+import { ShortcutScope } from 'utils/enums';
+import { registerComponentShortcuts } from 'actions/shortcuts-actions';
+import { subKeyMap } from 'utils/component-subkeymap';
 import withVisibilityHandling from './handle-popover-visibility';
 import ToolsTooltips from './interactor-tooltips';
+
+const componentShortcuts = {
+    ACTIVATE_AI_TOOLS: {
+        name: 'AI Tools interact',
+        description: 'Activate AI Tools interactor (SAM)',
+        sequences: ['i'],
+        scope: ShortcutScope.STANDARD_WORKSPACE_CONTROLS,
+    },
+};
+
+registerComponentShortcuts(componentShortcuts);
 
 interface StateToProps {
     canvasInstance: Canvas;
@@ -68,6 +83,7 @@ interface StateToProps {
     defaultApproxPolyAccuracy: number;
     toolsBlockerState: ToolsBlockerState;
     frameIsDeleted: boolean;
+    keyMap: KeyMap;
 }
 
 interface DispatchToProps {
@@ -103,6 +119,7 @@ function mapStateToProps(state: CombinedState): StateToProps {
         settings: {
             workspace: { toolsBlockerState, defaultApproxPolyAccuracy },
         },
+        shortcuts: { keyMap },
     } = state;
 
     return {
@@ -120,6 +137,7 @@ function mapStateToProps(state: CombinedState): StateToProps {
         defaultApproxPolyAccuracy,
         toolsBlockerState,
         frameIsDeleted,
+        keyMap,
     };
 }
 
@@ -266,6 +284,34 @@ export class ToolsControlComponent extends React.PureComponent<Props, State> {
             hideMessage: null,
         };
     }
+
+    private startInteraction = (): void => {
+        const { canvasInstance, labels, onInteractionStart, frameIsDeleted } = this.props;
+        const { activeInteractor, activeLabelID, fetching, startInteractingWithBox } = this.state;
+
+        if (frameIsDeleted || fetching || !activeInteractor || !activeLabelID || !labels.length) {
+            return;
+        }
+
+        if (activeInteractor.version < MIN_SUPPORTED_INTERACTOR_VERSION) {
+            return;
+        }
+
+        this.setState({ mode: 'interaction' });
+        canvasInstance.cancel();
+
+        const interactorParameters = {
+            ...omit(activeInteractor.params.canvas, 'startWithBoxOptional'),
+            ...(activeInteractor.params.canvas.startWithBoxOptional ? {
+                startWithBox: startInteractingWithBox,
+            } : {
+                startWithBox: activeInteractor.params.canvas.startWithBox,
+            }),
+        };
+
+        canvasInstance.interact({ shapeType: 'points', enabled: true, ...interactorParameters });
+        onInteractionStart(activeInteractor, activeLabelID, interactorParameters);
+    };
 
     public componentDidMount(): void {
         const { canvasInstance } = this.props;
@@ -1323,11 +1369,18 @@ export class ToolsControlComponent extends React.PureComponent<Props, State> {
 
     public render(): JSX.Element | null {
         const {
-            interactors, detectors, trackers, isActivated, canvasInstance, labels, frameIsDeleted,
+            interactors, detectors, trackers, isActivated, canvasInstance, labels, frameIsDeleted, keyMap,
         } = this.props;
         const {
             fetching, approxPolyAccuracy, pointsReceived, mode, portals, convertMasksToPolygons,
         } = this.state;
+
+        const handlers = {
+            ACTIVATE_AI_TOOLS: (event: KeyboardEvent | undefined) => {
+                if (event) event.preventDefault();
+                this.startInteraction();
+            },
+        };
 
         if (![...interactors, ...detectors, ...trackers].length) return null;
 
@@ -1379,6 +1432,7 @@ export class ToolsControlComponent extends React.PureComponent<Props, State> {
 
         return showAnyContent ? (
             <>
+                <GlobalHotKeys keyMap={subKeyMap(componentShortcuts, keyMap)} handlers={handlers} />
                 <CustomPopover {...dynamicPopoverProps} placement='right' content={this.renderPopoverContent()}>
                     <Icon {...dynamicIconProps} component={AIToolsIcon} />
                 </CustomPopover>
